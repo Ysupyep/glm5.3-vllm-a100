@@ -1,0 +1,24 @@
+--- a/vllm/v1/attention/backends/mla/xpu_mla_sparse.py
++++ b/vllm/v1/attention/backends/mla/xpu_mla_sparse.py
+@@ -107,6 +107,21 @@
+     num_decodes: int = 0
+     num_prefills: int = 0
+     num_decode_tokens: int = 0
++
++    # ---- 本项目补丁（sm80_v030）------------------------------------------
++    # 上面三个字段 v0.30 上游已补；下面这些还缺，而
++    # `model_executor/layers/attention/mla_attention.py` 的共享前向会读到它们：
++    #   prefill_max_seq_len / prefill -> mha_use_quant_output（第 976/980 行）
++    #                                    与 _use_sparse_mha（第 1189/1204 行）
++    #   seq_lens                      -> DCP 合并路径（第 1118/1124 行）
++    # 本后端把所有 token 都当 MQA 走（num_decode_tokens == num_actual_tokens
++    # ⇒ num_mha_tokens == 0），且 DCP=1，所以这些分支不会真被执行；但
++    # `mha_use_quant_output` 是无条件求值的布尔表达式，缺字段会 AttributeError。
++    num_prefill_tokens: int = 0
++    prefill_max_seq_len: int = 0
++    seq_lens: Optional[torch.Tensor] = None
++    prefill: Optional[object] = None
++    cp_kv_cache_interleave_size: int = 1
+ 
+ 
+ @dataclass

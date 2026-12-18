@@ -1,0 +1,130 @@
+--- a/vllm/model_executor/models/deepseek_v2.py
++++ b/vllm/model_executor/models/deepseek_v2.py
+@@ -753,6 +753,11 @@
+         self.n_head_scale = self.n_head**-0.5
+         self.use_fused_indexer_q = (
+             current_platform.is_cuda()
++            # ---- 本项目补丁（sm80_v030）----------------------------------
++            # fused kernel 内部会存 Triton fp8e4nv，Ampere（sm80）不支持，
++            # 编译直接失败。要求 sm89+，A100/A800 退回下面的
++            # rotary_emb + per_token_group_quant_fp8 原生路径。
++            and current_platform.has_device_capability(89)
+             and self.quant_block_size == self.head_dim
+             and self.head_dim == 128
+             and self.rope_dim == 64
+@@ -839,11 +844,17 @@
+ 
+         # we only quant q here since k quant is fused with cache insertion
+         q = q.view(-1, self.head_dim)
+-        q_fp8, q_scale = per_token_group_quant_fp8(
++        # ---- 本项目补丁（sm80_v030）--------------------------------------
++        # 原写法直接调 per_token_group_quant_fp8：torch.compile 下 dynamo 会
++        # 把它追踪成 `torch.ops._C.per_token_group_fp8_quant`（带**原地写入的
++        # out 参数**），进而变成 auto_functionalized HOP；本栈上 inductor 的
++        # reinplacing 去不掉它，profile_run 阶段报
++        # "auto_functionalized was not removed"（InductorError）。
++        # 包一层 direct_register_custom_op：对 dynamo 不透明、行为逐位一致。
++        q_fp8, q_scale = torch.ops.vllm.glm53_indexer_q_quant(
+             q,
+             self.quant_block_size,
+-            column_major_scales=False,
+-            use_ue8m0=self.scale_fmt is not None,
++            self.scale_fmt is not None,
+         )
+         q_fp8 = q_fp8.view(-1, self.n_head, self.head_dim)
+         q_scale = q_scale.view(-1, self.n_head)
+@@ -941,6 +952,45 @@
+     return input_.new_empty(input_.shape[0], weight.shape[0])
+ 
+ 
++# ---- 本项目补丁（sm80_v030）------------------------------------------
++# 见 `Indexer.forward` 里的调用点：把 per_token_group_quant_fp8 包成 opaque
++# 自定义算子，绕开 torch.compile 的 auto_functionalized HOP。
++def _glm53_indexer_q_quant(
++    q: torch.Tensor,
++    quant_block_size: int,
++    use_ue8m0: bool,
++) -> tuple[torch.Tensor, torch.Tensor]:
++    return per_token_group_quant_fp8(
++        q,
++        quant_block_size,
++        column_major_scales=False,
++        use_ue8m0=use_ue8m0,
++    )
++
++
++def _glm53_indexer_q_quant_fake(
++    q: torch.Tensor,
++    quant_block_size: int,
++    use_ue8m0: bool,
++) -> tuple[torch.Tensor, torch.Tensor]:
++    q_fp8 = torch.empty(q.shape, device=q.device, dtype=current_platform.fp8_dtype())
++    x_s = torch.empty(
++        q.shape[:-1] + (q.shape[-1] // quant_block_size,),
++        device=q.device,
++        dtype=torch.float32,
++    )
++    return q_fp8, x_s
++
++
++direct_register_custom_op(
++    op_name="glm53_indexer_q_quant",
++    op_func=_glm53_indexer_q_quant,
++    mutates_args=[],
++    fake_impl=_glm53_indexer_q_quant_fake,
++    dispatch_key=current_platform.dispatch_key,
++)
++
++
+ direct_register_custom_op(
+     op_name="min_latency_fused_qkv_a_proj",
+     op_func=_min_latency_fused_qkv_a_proj_impl,
+@@ -1154,6 +1204,48 @@
+             elif 0 <= layer_id < len(_index_topk_pattern):
+                 _skip_topk = _index_topk_pattern[layer_id] == "S"
+ 
++            # ---- # sm80v030: PP 下 DSA 跨层索引共享错位修复 ----------------------------------
++            # 语义：skip 层复用「最近一次自算的 top-k 索引」，而那份索引只存在
++            # **本 rank 的**共享缓冲里（`mla.py:232` 仅非 skip 层才
++            # `record_logical_topk_ready()`）。PP>1 把层切开后，若本 rank 的起始
++            # 若干层恰好都是 skip 层，它们就会读**本 rank 从未写入过**的缓冲：
++            # 首轮是未初始化内存，之后是上一轮 forward 遗留的**陈旧索引**
++            # （对应不同的 token 位置）。
++            # 本模型 `index_topk_freq=4` / `index_skip_topk_offset=3` ⇒ 自算层 =
++            # 2,6,10,...,38,42,...,74；PP=2 切成 rank0=0-38 / rank1=39-77，
++            # rank1 首个自算层是 42 ⇒ **39/40/41 三层中招**（3/39 层注意力错误）。
++            # 实测后果（2026-09-23）：`p5_identity` 退化 **19/100**，而 PP=1 为
++            # **0/120**；失败形态是「先答对再循环、从不发 EOS」、打满 3000 token，
++            # 且 temp=0 也复现（与采样无关）。把 `index_topk_freq` 覆写成 1
++            # （禁用共享）可降到 1/100 —— 但代价是 indexer 缓冲 ×4（KV −14%）与
++            # 单流 −15%。本修复只强制「本 rank 内无索引可复用的那一层」自算。
++            # ⚠️ PP=1 时 start=0 / end=num_hidden_layers ⇒ 判定恒为 False
++            #    ⇒ **行为与未打补丁逐位一致**（对现网零影响）。
++            if _skip_topk:
++                try:
++                    from vllm.distributed import get_pp_group
++                    from vllm.distributed.utils import get_pp_indices
++
++                    _ppg = get_pp_group()
++                    if _ppg.world_size > 1:
++                        _n = int(getattr(config, "num_hidden_layers", 0) or 0)
++                        if _n > 0:
++                            # ★ 必须用 vLLM 自己的 `get_pp_indices`（= `make_layers`
++                            #   内部用的同一个函数）拿本 rank 的真实层区间：它**尊重
++                            #   `VLLM_PP_LAYER_PARTITION`**。此前手写的
++                            #   `rank*n//w` 只在**均分**时与它等价；一旦为了显存均衡
++                            #   改成不均衡切分（如 41,37），手写式会算出 39 而漏判。
++                            _start, _end = get_pp_indices(
++                                _n, _ppg.rank_in_group, _ppg.world_size
++                            )
++                            _t = max(layer_id - _index_skip_topk_offset + 1, 0)
++                            _prev = layer_id - (_t % _index_topk_freq)
++                            if not (_start <= _prev < _end):
++                                _skip_topk = False
++                except Exception:
++                    # 任何导入/属性异常都不改变原行为（安全降级）
++                    pass
++
+             # The skip pattern only governs backbone layers. MTP/nextn
+             # layers (layer_id >= num_hidden_layers) always build a full
+             # indexer: they compute indices at draft step 0 and toggle

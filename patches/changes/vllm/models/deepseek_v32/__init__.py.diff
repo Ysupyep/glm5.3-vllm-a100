@@ -1,0 +1,35 @@
+--- a/vllm/models/deepseek_v32/__init__.py
++++ b/vllm/models/deepseek_v32/__init__.py
+@@ -14,7 +14,31 @@
+ 
+ from vllm.platforms import current_platform
+ 
+-if current_platform.is_cuda():
++# ---- 本项目补丁（sm80_v030 #7）--------------------------------------------
++# 上游在 **CUDA 上无条件**选 `nvidia/model.py`。那个新 DSA 实现在
++# `attention.py:412` **无条件**调用 `common/kernels.py::fused_q`，而该 Triton
++# 内核会产出 `fp8e4nv` —— sm80/sm86/sm87 的 Triton 后端不支持，profile_run
++# 阶段直接抛（本项目 8×A800 实测）：
++#     triton.compiler.errors.CompilationError: at 1:0:  def _fused_q_kernel(
++#     ValueError("type fp8e4nv not supported in this architecture.
++#                 The supported fp8 dtypes are ('fp8e4b15', 'fp8e5')")
++# 上游注释说"Individual optimized kernels remain gated on the device
++# capabilities they support"，但 `fused_q` 这一处**并没有门控**。
++#
++# ⇒ 让 **capability < 89 的 CUDA** 也走 `else` 分支。那是上游自己的**通用实现**
++#   （`model_executor/models/deepseek_v2.py:GlmMoeDsaForCausalLM`），也正是本项目
++#   v0.28 的生产路径；本 overlay 的另外 6 处嫁接（`deepseek_v2.py` 的
++#   `use_fused_indexer_q` sm89 门控 + `glm53_indexer_q_quant` 自定义算子、
++#   `sparse_attn_indexer.py` 的两处 Triton 回退…）就是为它准备的。
++#   配套的 MTP 草稿类同步换成 `model_executor/models/deepseek_mtp.py:DeepSeekMTP`
++#   （v0.30 里它也带 `SupportsPP`，上游 #46994 同时给两个类都补了）。
++#
++# 门限 89 的依据：Triton 的 `fp8e4nv` 需要 capability >= 89（Ada/Hopper/Blackwell）。
++_DSA_FUSED_KERNELS_MIN_CAPABILITY = 89
++
++if current_platform.is_cuda() and current_platform.has_device_capability(
++    _DSA_FUSED_KERNELS_MIN_CAPABILITY
++):
+     # GLM-5.2 (glm_moe_dsa) reuses the CUDA DSA module. Individual optimized
+     # kernels remain gated on the device capabilities they support.
+     from .nvidia.model import DeepseekV32ForCausalLM

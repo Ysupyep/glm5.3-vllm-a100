@@ -1,0 +1,41 @@
+{
+  "version": "0.31.0",
+  "source_url": "https://codeload.github.com/vllm-project/vllm/tar.gz/refs/tags/v0.31.0",
+  "archive_sha256": "4fb51fbcbe1876a831766eaabaac2d0ced8a4240b6166e048fb6ed06aec6dcc9",
+  "base": {
+    "vllm/engine/arg_utils.py": "95be1adb96f55933f6a52260c8cb2181d04707401ca21d97c33108c5ab58f3ac",
+    "vllm/model_executor/layers/sparse_attn_indexer.py": "f6073f2120548a36985d8b096512a19534fad6ee1b13683ce4fb5200d12e3d16",
+    "vllm/model_executor/models/deepseek_mtp.py": "aae80e30b2dbfd1df41b83f51aaba4722e9f2dc3b4479d2a38ce1e32926fac11",
+    "vllm/model_executor/models/deepseek_v2.py": "1a9082973a62a5f1c66d1607f0a8c9645816a537bae91f24fd2004585d815393",
+    "vllm/models/deepseek_v32/__init__.py": "c7e4385cfa6269196a4508f09b7ea06c17c867522ead78a45225d8959c9c2888",
+    "vllm/platforms/cuda.py": "27bd20e6fe42dd70b72fe58ce12cb615a2385776f0ac705349646c67ca68bb26",
+    "vllm/v1/attention/backends/mla/indexer.py": "3d336ff942efd77f1529d06a18a53b701570a3ab7ce1437b2d02b9b3a1c1c679",
+    "vllm/v1/attention/backends/mla/xpu_mla_sparse.py": "559c6240fe466521a6b2df4c94aea02ddf3f5efa5ba6954fa180c5a51c0f12d2",
+    "vllm/v1/attention/backends/registry.py": "74375cf729d2504159285b8fd920e00ddd7af2778c806dbf3e78a9b74b96b731",
+    "vllm/v1/core/sched/scheduler.py": "f820bee4f42b878b262a30f3728a97d7413477b2a277748e20f2528ac2ec2f2a",
+    "vllm/v1/request.py": "dd7c30bf8b0894dc123a739c299c0133566f8cc075b081e45905f1c29506e69d",
+    "vllm/v1/worker/gpu/model_runner.py": "725c47114e148ade3a26b4cc9c5f7295588fdd387afc3cb5fdb2d16513a1bb5c"
+  },
+  "overlay": {
+    "vllm/model_executor/layers/sparse_attn_indexer.py": "68f9fd877b520ce36d503e693e0417360e04dc7f4ad106dd53e270a5c7f135e0",
+    "vllm/model_executor/models/deepseek_v2.py": "7c1737ee54abe09c235c162dbcf916f316decf385fba186c0a9d2df51c1a91c1",
+    "vllm/models/deepseek_v32/__init__.py": "a31db82ddf9fce0ceec2d4af07b40e8a6029ef9d936d7c861bdb0e63541cea13",
+    "vllm/platforms/cuda.py": "34cd7721fe73835126a5d9fe87ce8d68fe16d6c063c4bff9f49abd76dc3988ad",
+    "vllm/v1/attention/backends/mla/indexer.py": "2c2e63fa9e03c8da5b88db9f76a9e84e63375ef7e04f4b48754867b93ecd5047",
+    "vllm/v1/attention/backends/mla/triton_mla_sparse.py": "46b80dd7eb4e3f88161961e3fd7a84e162c2add3ed23b2f537de3e87b32c0c88",
+    "vllm/v1/attention/backends/mla/xpu_mla_sparse.py": "7ad92d4e95417c26581cf452eed36655d7b6111d826068e3f55feec698850db4",
+    "vllm/v1/attention/backends/registry.py": "7e0dcb1f07c79f8be857b9abdb947345383c93aa8af69f5dcc895ea54ce39f5a",
+    "vllm/v1/attention/ops/mqa_logits_triton.py": "91cff3956ade5a02986c7d66a408b8d60f1c29d7ddc30486489aef0b1e7cad46",
+    "vllm/v1/attention/ops/triton_mla_sparse_kernel.py": "c1a0186f43fd08ffcc397ad1731a8757979de4dc54d0b91ee99fe0afcc91a518",
+    "vllm/v1/core/sched/glm53_pp_scheduler.py": "03c6fd01da7d461b802449cb6465b684233ee28bae1eb2f2bff6af22594fa0d1"
+  },
+  "diffs": {
+    "vllm/model_executor/layers/sparse_attn_indexer.py": "ea6700e23af64774250192fc1822eb59d845fb9a906f06b161dbadc089738be9",
+    "vllm/model_executor/models/deepseek_v2.py": "d984bf11e07dc1fe68ca4232aa10895e7fa4302aec11a4b32c199824ccf1726c",
+    "vllm/models/deepseek_v32/__init__.py": "fea772a028bb1b9c1eb2df886cd3c69759c8dab137bc9c0c926be47ec7fe870e",
+    "vllm/platforms/cuda.py": "e8f1a7028580aec3663181c03a9d0b8ce00a978fdd38750b1919359a1db96324",
+    "vllm/v1/attention/backends/mla/indexer.py": "1cc3055941c0ffb0d7041cf6462f136fe6f6d8cb3e8b4d549d66dcc99c29c5c7",
+    "vllm/v1/attention/backends/mla/xpu_mla_sparse.py": "4b3d8def2e74d9fd6d601cf48f00678fbf141d95a8d11660b8725261cb97f969",
+    "vllm/v1/attention/backends/registry.py": "a03c2875686486b0573865cdfb6417c9ab5da68c2dc7922b5eb55055fdf6db32"
+  }
+}

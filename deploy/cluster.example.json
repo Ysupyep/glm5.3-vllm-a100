@@ -1,0 +1,10 @@
+{
+  "model_dir": "/models/GLM-5.3",
+  "api_host": "127.0.0.1",
+  "nodes": [
+    {"ip": "192.0.2.10", "iface": "eth0", "gpu": "gpus"},
+    {"ip": "192.0.2.11", "iface": "eth0", "gpu": "cdi"},
+    {"ip": "192.0.2.12", "iface": "eth0", "gpu": "cdi"},
+    {"ip": "192.0.2.13", "iface": "eth0", "gpu": "cdi"}
+  ]
+}

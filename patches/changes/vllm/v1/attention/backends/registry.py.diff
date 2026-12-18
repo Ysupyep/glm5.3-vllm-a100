@@ -1,0 +1,12 @@
+--- a/vllm/v1/attention/backends/registry.py
++++ b/vllm/v1/attention/backends/registry.py
+@@ -122,6 +122,9 @@
+     FLASH_ATTN_MLA_SPARSE = (
+         "vllm.v1.attention.backends.mla.flashattn_mla_sparse.FlashAttnMLASparseBackend"
+     )
++    TRITON_MLA_SPARSE = (
++        "vllm.v1.attention.backends.mla.triton_mla_sparse.TritonMLASparseBackend"
++    )
+     MINIMAX_M3_SPARSE = (
+         "vllm.models.minimax_m3.common.sparse_attention.MiniMaxM3SparseBackend"
+     )

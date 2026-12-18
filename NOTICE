@@ -1,0 +1,30 @@
+GLM-5.3 · vLLM 0.31.0 · A100 4×8 部署和评测
+
+本目录中的 LICENSE 保留以下上游组件的 Apache License 2.0 文本。
+本项目单独编写的部署入口、评测工具和文档未另行授予开源许可。
+模型权重、vLLM 完整源码、镜像、驱动和容器运行时不随本项目分发。
+
+vLLM
+Copyright contributors to the vLLM project
+https://github.com/vllm-project/vllm/tree/v0.31.0
+SPDX-License-Identifier: Apache-2.0
+
+GLM-5.3-CYBERSECURITY-W4A16 · 8×A800 部署套件
+Copyright 2026 杀生 (kill-life)
+https://gitee.com/kill-life/glm5.3-cybersec-w4a16-vllm-sm80-deploy/tree/main/patches/sm80_v030
+SPDX-License-Identifier: Apache-2.0
+
+本项目把上述 SM80 适配移植到 vLLM 0.31.0，调整了稀疏 MLA 后端接口、
+索引计算和模型选择。patches/ 中保留相关源码、差异及变更说明。
+Triton 内核与稀疏 MLA 适配的上游贡献见
+https://github.com/vllm-project/vllm/pull/38476 (haosdent)
+https://github.com/vllm-project/vllm/pull/47629
+
+PP4 同步调度子类参考以下上游讨论
+https://github.com/vllm-project/vllm/issues/52071
+https://github.com/vllm-project/vllm/pull/52179
+
+上游套件另有 vllm-fp8kv 参考材料。本项目未收录该目录，保留其贡献说明。
+vllm-fp8kv — fp8 KV-cache support for vLLM's Ampere DSA path (TRITON_MLA_SPARSE)
+Copyright 2026 Nick / vllm-fp8kv contributors
+renning22/glm-5.2-4090 (Apache-2.0) → nickus/dsa-3090 (Apache-2.0) → vllm-fp8kv

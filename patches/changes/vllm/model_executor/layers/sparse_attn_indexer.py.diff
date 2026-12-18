@@ -1,0 +1,145 @@
+--- a/vllm/model_executor/layers/sparse_attn_indexer.py
++++ b/vllm/model_executor/layers/sparse_attn_indexer.py
+@@ -33,6 +33,13 @@
+     fp8_fp4_mqa_logits,
+     fp8_fp4_paged_mqa_logits,
+     has_deep_gemm,
++    # ---- 本项目补丁（sm80_v030）------------------------------------------
++    # 判据说明见 v1/attention/backends/mla/indexer.py 的同一处改动。
++    is_deep_gemm_supported,
++)
++from vllm.v1.attention.ops.mqa_logits_triton import (
++    fp8_mqa_logits_triton,
++    fp8_paged_mqa_logits_triton,
+ )
+ from vllm.utils.import_utils import has_cutedsl
+ from vllm.utils.torch_utils import (
+@@ -578,6 +585,19 @@
+                         weights[chunk.token_start : chunk.token_end],
+                         cu_seqlen_ks,
+                         cu_seqlen_ke,
++                    )
++                elif not is_deep_gemm_supported():
++                    # ---- 本项目补丁（sm80_v030）--------------------------
++                    # deep_gemm 要 SM90+。用 vendored 的纯 Triton
++                    # fp8 MQA-logits 内核（同样的 fp8-K 布局：values + fp32
++                    # scales；Q 的 scale 已经折进 `weights`）。
++                    logits = fp8_mqa_logits_triton(
++                        q_slice_cast,
++                        (k_quant_cast, k_scale_cast),
++                        weights[chunk.token_start : chunk.token_end],
++                        cu_seqlen_ks,
++                        cu_seqlen_ke,
++                        clean_logits=False,
+                     )
+                 else:
+                     logits = fp8_fp4_mqa_logits(
+@@ -680,9 +700,23 @@
+                     q_scale[:num_decode_tokens], decode_lens, pad_value=0
+                 )
+             else:
+-                padded_q_quant_decode_tokens = pack_seq_triton(
+-                    q_quant[:num_decode_tokens], decode_lens
+-                )
++                # ---- 本项目补丁（sm80_v030）--------------------------------
++                # sm80 的 Triton 不支持 fp8e4nv，而 `pack_seq_triton` 从
++                # `x.dtype` 推内核签名 ⇒ 直接传 fp8 张量必然编译失败。
++                # 改成按 **uint8 字节**打包再 view 回 fp8：**逐位相同**，只是
++                # 不再让 Triton 生成 fp8 类型。padding 值对下游无影响
++                # （context_lens 会把 padding 槽位遮掉），故用整型 0 ——
++                # 与上面 q_scale 分支的 MXFP4 写法、以及预热注册保持一致。
++                _pqt = q_quant[:num_decode_tokens]
++                if (
++                    not current_platform.has_device_capability(89)
++                    and _pqt.dtype == torch.float8_e4m3fn
++                ):
++                    padded_q_quant_decode_tokens = pack_seq_triton(
++                        _pqt.view(torch.uint8), decode_lens, pad_value=0
++                    ).view(torch.float8_e4m3fn)
++                else:
++                    padded_q_quant_decode_tokens = pack_seq_triton(_pqt, decode_lens)
+                 padded_q_scale = None
+         else:
+             padded_q_quant_decode_tokens = q_quant[:num_decode_tokens].reshape(
+@@ -721,6 +755,45 @@
+                 decode_metadata.block_table,
+                 decode_metadata.schedule_metadata,
+                 max_model_len,
++            )
++        elif not is_deep_gemm_supported():
++            # ---- 本项目补丁（sm80_v030）------------------------------
++            # deep_gemm 要 SM90+。用 vendored 的纯 Triton paged MQA-logits
++            # 内核。它比 deep_gemm 版少两个参数：schedule_metadata（那是
++            # deep_gemm 自己的 SM 分片表）与 indices（varlen 行映射）。
++            #
++            # 形状对齐（见 mqa_logits_triton.fp8_paged_mqa_logits_triton）：
++            #   q            [B, next_n, H, D] fp8
++            #   kv_cache     [NB, block_size, 1, D+4] uint8 —— 正是上面
++            #                kv_cache_as_quant_view() 给出的 4D 视图
++            #   context_lens [B] int32 —— 内核按 batch_id = tok // next_n
++            #                取，所以原生 MTP 布局取 seq_lens[:, -1]
++            #   block_tables [B, max_blocks] int32
++            if seq_lens.ndim == 2 and not needs_padded_path:
++                ctx_rows = seq_lens[:, -1].contiguous()
++                bt_rows = decode_metadata.block_table
++                q_rows = padded_q_quant_cast
++            else:
++                # 扁平布局：每行一个 token，块表也按行展开。
++                ctx_rows = seq_lens.reshape(-1).contiguous()
++                if seq_lens.ndim == 2:
++                    bt_rows = decode_metadata.block_table.repeat_interleave(
++                        padded_q_quant_cast.shape[1], dim=0
++                    )
++                    q_rows = padded_q_quant_cast.reshape(
++                        -1, *padded_q_quant_cast.shape[2:]
++                    ).unsqueeze(1)
++                else:
++                    bt_rows = decode_metadata.block_table
++                    q_rows = padded_q_quant_cast
++            logits = fp8_paged_mqa_logits_triton(
++                q_rows,
++                kv_cache,
++                weights[:num_padded_tokens],
++                ctx_rows,
++                bt_rows,
++                max_model_len,
++                clean_logits=False,
+             )
+         else:
+             logits = fp8_fp4_paged_mqa_logits(
+@@ -899,7 +972,11 @@
+         self.dcp_rank = get_dcp_group().rank_in_group if self.dcp_world_size > 1 else 0
+         self.use_pcp = parallel_config.prefill_context_parallel_size > 1
+         self._cp_kv_cache_interleave_size: int | None = None
+-        if current_platform.is_cuda() and not has_deep_gemm():
++        if (
++            current_platform.is_cuda()
++            and not has_deep_gemm()
++            and (use_fp4_cache or not current_platform.is_device_capability(80))
++        ):
+             raise RuntimeError(
+                 "Sparse Attention Indexer CUDA op requires DeepGEMM support in "
+                 "the current vLLM environment."
+@@ -911,10 +988,20 @@
+                 _UNPACK_SEQ_TRITON_KERNEL,
+             )
+ 
+-            pack_dtype = torch.uint8 if use_fp4_cache else current_platform.fp8_dtype()
++            # ---- 本项目补丁（sm80_v030）----------------------------------
++            # sm80 的 Triton 不支持 fp8e4nv。v0.30 新增的 JIT 预热注册表会在
++            # **启动时**主动编译 `PackSeqTritonKernel`，而 `kernel_warmup.py`
++            # 对预热异常是 "记日志 + re-raise" ⇒ 引擎**直接起不来**：
++            #     CompilationError: at 1:0: def kernel(
++            #     ValueError("type fp8e4nv not supported in this architecture...")
++            # （本项目实测的第三次启动失败。v0.28 没有预热表，这个内核直到真正
++            #   被调用才编译 —— 而它只在 `requires_padding` 边界分支里才会被调用。）
++            # 与下面运行时的 fp8→uint8 视图改法用**同一个 CompileKey**。
++            _pack_as_uint8 = use_fp4_cache or not current_platform.has_device_capability(89)
++            pack_dtype = torch.uint8 if _pack_as_uint8 else current_platform.fp8_dtype()
+             _PACK_SEQ_TRITON_KERNEL.register_warmup(
+                 dtype=pack_dtype,
+-                pad_value=0 if use_fp4_cache else -float("inf"),
++                pad_value=0 if _pack_as_uint8 else -float("inf"),
+             )
+             _UNPACK_SEQ_TRITON_KERNEL.register_warmup()
+ 
